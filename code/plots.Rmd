@@ -1,0 +1,586 @@
+---
+title: "Yolk Project"
+author: "Sara Irish"
+date: "`r Sys.Date()`"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+
+suppressPackageStartupMessages({
+  library(glmmTMB)
+  library(car)
+  library(popbio)
+  library(ggplot2)
+  library(ggbeeswarm)
+  library(shades)
+  library(RColorBrewer)
+  library(DHARMa)
+  library(Rmisc)
+  library(dabestr)
+  library(magrittr)
+  library(tidyr)
+  library(dplyr)
+  library(ggeffects)
+  library(lme4)
+  library(optimx)
+  library(nloptr)
+  library(dfoptim)
+  library(data.table)
+  library(DHARMa)
+  library(emmeans)
+  library(ggpubr)
+  library(patchwork)
+  library(lubridate)
+  library(performance)
+  library(dplyr)#to check overdispersion in glmmTMB models
+  library(AICcmodavg)
+  library(forcats)
+  library(usethis)
+  library(gitcreds)
+  library(httr2)
+  library(readr)
+  library(Hmisc)
+})
+
+```
+
+#L2 data
+```{r}
+
+#read in dataset
+young <- read.csv('data/Young_size.csv')
+hist(young$Area)#look at histogram
+str(young)#look at dataset
+
+#combine parent and offspring treatments
+young <- young %>%
+  unite(Parent_offspring, c('Parent_treatment', 'Treatment'), remove = FALSE)
+
+#get means
+means <- summarySE(data = young, groupvars = 'Parent_offspring', measurevar = 'Area')
+
+#quick plot looking at all L2 data in one
+ggplot()+
+  geom_beeswarm(data = young, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), alpha = 0.2)+
+  geom_point(data = means, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), size = 3)+
+  geom_errorbar(data = means, aes(ymin = (Area - ci), ymax = (Area + ci), x = Parent_offspring, color = Parent_offspring), linewidth = 1, width = 0.2)+
+  theme_classic()
+
+#get only L2s with no food
+young_nofood <- young %>%
+  filter(Food == 'None')
+
+#get means
+means_nofood <- summarySE(data = young_nofood, groupvars = 'Parent_offspring', measurevar = 'Area')
+
+#quick plot of no food only
+ggplot()+
+  geom_beeswarm(data = young_nofood, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), alpha = 0.2)+
+  geom_point(data = means_nofood, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), size = 3)+
+  geom_errorbar(data = means_nofood, aes(ymin = (Area - ci), ymax = (Area + ci), x = Parent_offspring, color = Parent_offspring), linewidth = 1, width = 0.2)+
+  theme_classic()
+
+#get only food plates
+young_food <- young %>%
+  filter(Food == 'FOOD')
+
+#get means.
+means_food <- summarySE(data = young_food, groupvars = 'Parent_offspring', measurevar = 'Area')
+
+#quick plot of all no food L2s
+ggplot()+
+  geom_beeswarm(data = young_food, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), alpha = 0.2)+
+  geom_point(data = means_food, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), size = 3)+
+  geom_errorbar(data = means_food, aes(ymin = (Area - ci), ymax = (Area + ci), x = Parent_offspring, color = Parent_offspring), linewidth = 1, width = 0.2)+
+  theme_classic()
+
+```
+
+
+#Focus on no food
+```{r}
+
+#split by treatment
+young_nofood_daf <- young_nofood %>%
+  filter(Parent_treatment == 'daf-2')
+
+young_nofood_ev <- young_nofood %>%
+  filter(Parent_treatment == 'ev')
+
+#set none as reference level
+young_nofood_daf$Treatment <- relevel(as.factor(young_nofood_daf$Treatment), ref = 'none')
+young_nofood_ev$Treatment <- relevel(as.factor(young_nofood_ev$Treatment), ref = 'none')
+
+#get means
+means_daf <- summarySE(data = young_nofood_daf, groupvars = 'Treatment', measurevar = 'Area')
+means_ev <- summarySE(data = young_nofood_ev, groupvars = 'Treatment', measurevar = 'Area')
+
+#set none as refernce level
+means_daf$Treatment <- relevel(as.factor(means_daf$Treatment), ref = 'none')
+means_ev$Treatment <- relevel(as.factor(means_ev$Treatment), ref = 'none')
+
+#color palettes from color brewer (4 colors, excluding 1 b/c too light)
+blues <- RColorBrewer::brewer.pal(5, "Blues")[2:5]
+oranges <- RColorBrewer::brewer.pal(5, "Oranges")[2:5]
+
+#create labels with special characters and including italics
+area_label <- expression(' Surface area '~(mu~m^2))
+daf_label <- expression(italic("daf-2"))
+
+#daf-2 no food plot
+daf_nofood_plot <- ggplot()+
+  geom_beeswarm(data = young_nofood_daf, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_daf, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_daf, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+    ylim(20, 70)+
+  scale_color_manual(values = blues, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs(title = daf_label, y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16, face = 'bold'))
+
+#ev no food plot
+ev_nofood_plot <- ggplot()+
+  geom_beeswarm(data = young_nofood_ev, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_ev, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_ev, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+  ylim(20, 70)+
+  scale_color_manual(values = oranges, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs(title = 'ev', y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16))
+
+#combine plots
+both_treats <- ggarrange(ev_nofood_plot,daf_nofood_plot, ncol = 2, labels = 'AUTO')
+
+#plot title
+both_treats <- annotate_figure(both_treats, top = text_grob("~ L2 stage\n", 
+               size = 16))
+
+both_treats
+```
+
+#Focus on food
+```{r}
+
+#split by treatment
+young_food_daf <- young_food %>%
+  filter(Parent_treatment == 'daf-2')
+
+young_food_ev <- young_food %>%
+  filter(Parent_treatment == 'ev')
+
+#set reference levels to none
+young_food_daf$Treatment <- relevel(as.factor(young_food_daf$Treatment), ref = 'none')
+young_food_ev$Treatment <- relevel(as.factor(young_food_ev$Treatment), ref = 'none')
+
+#get means
+means_daf_f <- summarySE(data = young_food_daf, groupvars = 'Treatment', measurevar = 'Area')
+means_ev_f <- summarySE(data = young_food_ev, groupvars = 'Treatment', measurevar = 'Area')
+
+#set reference levels to none
+means_daf_f$Treatment <- relevel(as.factor(means_daf_no$Treatment), ref = 'none')
+means_ev_f$Treatment <- relevel(as.factor(means_ev_f$Treatment), ref = 'none')
+
+#get color palette with 4 colors (skipping 1, since it's too light)
+blues <- RColorBrewer::brewer.pal(5, "Blues")[2:5]
+oranges <- RColorBrewer::brewer.pal(5, "Oranges")[2:5]
+
+#create labels with italics and special characters
+area_label <- expression(' Surface area '~(mu~m^2))
+daf_label <- expression(italic("daf-2"))
+
+#daf plot on food
+daf_food_plot <- ggplot()+
+  geom_beeswarm(data = young_food_daf, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_daf_f, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_daf_f, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+    ylim(20, 70)+
+  scale_color_manual(values = blues, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('only \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs(title = daf_label, y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16, face = 'bold'))
+
+#ev plot on food
+ev_food_plot <- ggplot()+
+  geom_beeswarm(data = young_food_ev, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_ev_f, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_ev_f, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+  ylim(20, 70)+
+  scale_color_manual(values = oranges, labels = c('food \nonly','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs(title = 'ev', y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16))
+
+
+#combine plots
+both_treats <- ggarrange(ev_food_plot,daf_food_plot, ncol = 2, labels = 'AUTO')
+
+#add title
+both_treats <- annotate_figure(both_treats, top = text_grob("~ L2 stage\n", 
+               size = 16))
+
+both_treats
+
+```
+
+
+
+
+
+
+
+###############
+# L4
+#############
+
+```{r}
+
+#read in L4 data
+L4 <- read.csv('data/L4_size.csv')
+
+#take a look
+str(L4)
+
+#combine parent and offspring treatment into one for easier plotting
+L4 <- L4 %>%
+  unite(Parent_offspring, c('Parent_treatment', 'Treatment'), remove = FALSE)
+
+#get means
+means <- summarySE(data = L4, groupvars = 'Parent_offspring', measurevar = 'Area')
+
+
+#plot of all L4s by Parent/offspring treatment combo
+ggplot()+
+  geom_beeswarm(data = L4, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), alpha = 0.2)+
+  geom_point(data = means, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), size = 3)+
+  geom_errorbar(data = means, aes(ymin = (Area - ci), ymax = (Area + ci), x = Parent_offspring, color = Parent_offspring), linewidth = 1, width = 0.2)+
+  theme_classic()
+
+
+#get L4s no food
+L4_nofood <- L4 %>%
+  filter(Food == 'None')
+
+#get means
+means_nofood <- summarySE(data = L4_nofood, groupvars = 'Parent_offspring', measurevar = 'Area')
+
+#quickplot
+ggplot()+
+  geom_beeswarm(data = L4_nofood, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), alpha = 0.2)+
+  geom_point(data = means_nofood, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), size = 3)+
+  geom_errorbar(data = means_nofood, aes(ymin = (Area - ci), ymax = (Area + ci), x = Parent_offspring, color = Parent_offspring), linewidth = 1, width = 0.2)+
+  theme_classic()
+
+
+#separate worms with food
+L4_food <- L4 %>%
+  filter(Food == 'Food')
+
+#get means
+means_food <- summarySE(data = L4_food, groupvars = 'Parent_offspring', measurevar = 'Area')
+
+#quick plot
+ggplot()+
+  geom_beeswarm(data = L4_food, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), alpha = 0.2)+
+  geom_point(data = means_food, aes(x = Parent_offspring, y = Area, colour = Parent_offspring), size = 3)+
+  geom_errorbar(data = means_food, aes(ymin = (Area - ci), ymax = (Area + ci), x = Parent_offspring, color = Parent_offspring), linewidth = 1, width = 0.2)+
+  theme_classic()
+
+```
+
+
+#Focus on no food
+```{r}
+
+#split by treatment
+L4_nofood_daf <- L4_nofood %>%
+  filter(Parent_treatment == 'daf-2')
+
+L4_nofood_ev <- L4_nofood %>%
+  filter(Parent_treatment == 'ev')
+
+#set reference level to none
+L4_nofood_daf$Treatment <- relevel(as.factor(L4_nofood_daf$Treatment), ref = 'none')
+L4_nofood_ev$Treatment <- relevel(as.factor(L4_nofood_ev$Treatment), ref = 'none')
+
+#get means per treatment
+means_daf <- summarySE(data = L4_nofood_daf, groupvars = 'Treatment', measurevar = 'Area')
+means_ev <- summarySE(data = L4_nofood_ev, groupvars = 'Treatment', measurevar = 'Area')
+
+#set reference levels to none
+means_daf$Treatment <- relevel(as.factor(means_daf$Treatment), ref = 'none')
+means_ev$Treatment <- relevel(as.factor(means_ev$Treatment), ref = 'none')
+
+#create color palettes
+blues <- RColorBrewer::brewer.pal(5, "Blues")[2:5]
+oranges <- RColorBrewer::brewer.pal(5, "Oranges")[2:5]
+
+#create labels with italics and special characters
+area_label <- expression(' Surface area '~(mu~m^2))
+daf_label <- expression(italic("daf-2"))
+
+#daf plot with no food
+daf_nofood_plot <- ggplot()+
+  geom_beeswarm(data = L4_nofood_daf, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_daf, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_daf, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+  scale_color_manual(values = blues, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs(title = daf_label, y = area_label, x = '\nOffspring treatment')+
+   ylim(50, 350)+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16, face = 'bold'))
+
+daf_nofood_plot
+
+#ev plot with no food
+ev_nofood_plot <- ggplot()+
+  geom_beeswarm(data = L4_nofood_ev, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_ev, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_ev, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+  scale_color_manual(values = oranges, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs(title = 'ev', y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  ylim(50, 350)+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16))
+
+#combine plots for no food
+both_treats <- ggarrange(ev_nofood_plot,daf_nofood_plot, ncol = 2, labels = 'AUTO')
+
+#give title to combined plots
+both_treats <- annotate_figure(both_treats, top = text_grob("~ L4 stage\n", 
+               size = 16))
+
+both_treats
+
+```
+
+
+#ON FOOD
+```{r}
+
+#split by treatment
+L4_food_daf <- L4_food %>%
+  filter(Parent_treatment == 'daf-2')
+
+L4_food_ev <- L4_food %>%
+  filter(Parent_treatment == 'ev')
+
+#set reference level to none
+L4_food_daf$Treatment <- relevel(as.factor(L4_food_daf$Treatment), ref = 'none')
+L4_food_ev$Treatment <- relevel(as.factor(L4_food_ev$Treatment), ref = 'none')
+
+
+#get means
+means_daf_f <- summarySE(data = L4_food_daf, groupvars = 'Treatment', measurevar = 'Area')
+
+#set none as reference level
+means_daf_f$Treatment <- relevel(as.factor(means_daf_no$Treatment), ref = 'none')
+
+#get ev food means
+means_ev_f <- summarySE(data = L4_food_ev, groupvars = 'Treatment', measurevar = 'Area')
+
+#set none as reference level
+means_ev_f$Treatment <- relevel(as.factor(means_ev_f$Treatment), ref = 'none')
+
+
+#create color palettes (blue for daf, oranges for ev)
+blues <- RColorBrewer::brewer.pal(5, "Blues")[2:5]
+oranges <- RColorBrewer::brewer.pal(5, "Oranges")[2:5]
+
+#create labels with special characters and italics
+area_label <- expression(' Surface area '~(mu~m^2))
+daf_label <- expression(italic("daf-2"))
+
+#daf beeswarm plot on food
+daf_food_plot <- ggplot()+
+  geom_beeswarm(data = L4_food_daf, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_daf_f, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_daf_f, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+    ylim(50,350)+
+  scale_color_manual(values = blues, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('only \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs(title = daf_label, y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16, face = 'bold'))
+
+
+#ev beeswarm plot on food
+ev_food_plot <- ggplot()+
+  geom_beeswarm(data = L4_food_ev, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_ev_f, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_ev_f, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+  ylim(50, 350)+
+  scale_color_manual(values = oranges, labels = c('food \nonly','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs(title = 'ev', y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16))
+
+#combine plots 
+both_treats <- ggarrange(ev_food_plot,daf_food_plot, ncol = 2, labels = 'AUTO')
+
+#add title to combined figure
+both_treats <- annotate_figure(both_treats, top = text_grob("~ L4 stage with food\n", 
+               size = 16))
+
+both_treats
+
+```
+
+
+#Split by sexes within treatments - no food only
+```{r}
+
+#daf no food
+
+L4_nofood_daf_F <- L4_nofood_daf %>%
+  filter(Sex == 'F')
+
+means_daf_nf_F <- summarySE(data = L4_nofood_daf_F, groupvars = 'Treatment', measurevar = 'Area')
+
+
+L4_nofood_daf_F$Treatment <- relevel(as.factor(L4_nofood_daf_F$Treatment), ref = 'none')
+
+means_daf_nf_F$Treatment <- relevel(as.factor(means_daf_nf_F$Treatment), ref = 'none')
+
+daf_nofood_plot_F <- ggplot()+
+  geom_beeswarm(data = L4_nofood_daf_F, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_daf_nf_F, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_daf_nf_F, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+    ylim(50,350)+
+  scale_color_manual(values = blues, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs( y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16, face = 'bold'))
+
+daf_nofood_plot_F
+
+L4_nofood_daf_M <- L4_nofood_daf %>%
+  filter(Sex == 'M')
+
+means_daf_nf_M <- summarySE(data = L4_nofood_daf_M, groupvars = 'Treatment', measurevar = 'Area')
+
+
+L4_nofood_daf_M$Treatment <- relevel(as.factor(L4_nofood_daf_M$Treatment), ref = 'none')
+
+means_daf_nf_M$Treatment <- relevel(as.factor(means_daf_nf_M$Treatment), ref = 'none')
+
+daf_nofood_plot_M <- ggplot()+
+  geom_beeswarm(data = L4_nofood_daf_M, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_daf_nf_M, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_daf_nf_M, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+    ylim(50,350)+
+  scale_color_manual(values = blues, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs( y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16, face = 'bold'))
+
+daf_nofood_plot_M
+
+
+m_f_daf_nofood <- ggarrange(daf_nofood_plot_F, daf_nofood_plot_M, labels = c('A              Female', 'B              Male'), ncol = 2)
+m_f_daf_nofood
+
+
+daf_MF_treats <- annotate_figure(m_f_daf_nofood, top = text_grob("~ L4 stage, daf-2", 
+               size = 16))
+
+daf_MF_treats
+
+
+#ev no food
+
+L4_nofood_ev_F <- L4_nofood_ev %>%
+  filter(Sex == 'F')
+
+means_ev_nf_F <- summarySE(data = L4_nofood_ev_F, groupvars = 'Treatment', measurevar = 'Area')
+
+L4_nofood_ev_M$Treatment <- relevel(as.factor(L4_nofood_ev_M$Treatment), ref = 'none')
+
+means_ev_nf_M$Treatment <- relevel(as.factor(means_ev_nf_M$Treatment), ref = 'none')
+
+ev_nofood_plot_F <- ggplot()+
+  geom_beeswarm(data = L4_nofood_ev_F, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_ev_nf_F, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_ev_nf_F, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+    ylim(50,350)+
+  scale_color_manual(values = oranges, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs( y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16, face = 'bold'))
+
+ev_nofood_plot_F
+
+
+L4_nofood_ev_M <- L4_nofood_ev %>%
+  filter(Sex == 'M')
+
+means_ev_nf_M <- summarySE(data = L4_nofood_ev_M, groupvars = 'Treatment', measurevar = 'Area')
+
+L4_nofood_ev_M$Treatment <- relevel(as.factor(L4_nofood_ev_M$Treatment), ref = 'none')
+
+means_ev_nf_M$Treatment <- relevel(as.factor(means_ev_nf_M$Treatment), ref = 'none')
+
+ev_nofood_plot_M <- ggplot()+
+  geom_beeswarm(data = L4_nofood_ev_M, aes(x = Treatment, y = Area, colour = Treatment), alpha = 0.2, show.legend = F)+
+  geom_point(data = means_ev_nf_M, aes(x = Treatment, y = Area, colour = Treatment), size = 3, show.legend = F)+
+  geom_errorbar(data = means_ev_nf_M, aes(ymin = (Area - ci), ymax = (Area + ci), x = Treatment, color = Treatment), linewidth = 1, width = 0.2, show.legend = F)+
+    ylim(50,350)+
+  scale_color_manual(values = oranges, labels = c('no food','female only', 'female with plug','plug only'))+
+  scale_x_discrete(labels = c('no \nfood','female \nonly', 'female \nw/ plug','plug \nonly'))+
+  labs( y = area_label, x = '\nOffspring treatment')+
+   theme_classic()+
+  theme(axis.text = element_text(size = 13),
+        axis.title = element_text(size = 13),
+        plot.title = element_text(size = 16, face = 'bold'))
+
+ev_nofood_plot_M
+
+
+m_f_ev_nofood <- ggarrange(ev_nofood_plot_F, ev_nofood_plot_M, labels = c('C             Female','D             Male'))
+
+m_f_ev_nofood <- annotate_figure(m_f_ev_nofood, top = text_grob("~ L4 stage, ev\n", 
+               size = 16))
+
+m_f_ev_nofood
+
+
+both_treat_sexes <- ggarrange(daf_MF_treats, m_f_ev_nofood, nrow = 2)
+
+both_treat_sexes
+
+ggsave(plot = both_treat_sexes, 'both_treats_bysex.pdf', height = 10, width = 11)
+
+```
